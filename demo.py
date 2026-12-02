@@ -60,14 +60,18 @@ def collect_variants(tf, runs, nfe, variants):
     ошибка e по NFE, положительная — рисуется на лог-оси) и переключения
     этапов первого запуска."""
     labels, errs, succs, hists, sw_first = [], [], [], [], []
+    f_all, t_all, nfe_all, e_raw_all = [], [], [], []
     for label, params in variants:
         e_lg, succ, hs = [], [], []
+        f_v, t_v, n_v, e_r = [], [], [], []
         old = dict(OPT.DEFAULTS); OPT.DEFAULTS.update(params)
         try:
             for s in range(1, runs + 1):
                 out, res = run_once(tf, s, nfe)
                 e_lg.append(np.log10(max(out["e"], 1e-12)))
+                e_r.append(max(out["e"], 1e-13))
                 succ.append(bool(out["success"]))
+                f_v.append(out["f"]); t_v.append(out["time_s"]); n_v.append(out["nfe"])
                 h = np.array(res["history"], dtype=float)
                 hs.append(np.maximum((h - tf.f_star) / max(1, abs(tf.f_star)), 1e-12))
                 if s == 1:
@@ -76,26 +80,31 @@ def collect_variants(tf, runs, nfe, variants):
             OPT.DEFAULTS.clear(); OPT.DEFAULTS.update(old)
         labels.append(label); errs.append(np.array(e_lg))
         succs.append(np.array(succ)); hists.append(np.array(hs))
+        f_all.append(np.array(f_v)); t_all.append(np.array(t_v)); nfe_all.append(np.array(n_v))
+        e_raw_all.append(np.array(e_r))
         print(f"{label:<28} доля успехов = {np.mean(succs[-1]):.2f}")
     return {"labels": labels, "errs": errs, "succ": succs,
-            "hists": hists, "sw": sw_first}
+            "hists": hists, "sw": sw_first,
+            "f": f_all, "t": t_all, "nfe": nfe_all, "e_raw": e_raw_all}
 
 
 def plot_box(tf, data, runs):
-    """Ящиковая диаграмма lg(ошибки) с точками отдельных запусков + столбцы
-    доли успехов. Компоненты отличаются только флагами, бюджет одинаковый."""
+    """Ящиковая диаграмма ошибки (лог-ось) с точками отдельных запусков
+    + столбцы доли успехов. Компоненты отличаются только флагами, бюджет
+    у всех одинаковый."""
     fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.6),
                                   gridspec_kw={"width_ratios": [1.4, 1]})
-    ax.boxplot(data["errs"])
+    ax.boxplot(data["e_raw"])
+    ax.set_yscale("log")
     rng = np.random.default_rng(0)
-    for i, errs in enumerate(data["errs"], start=1):
-        x = i + rng.uniform(-0.14, 0.14, size=len(errs))
-        ax.scatter(x, errs, s=12, color="k", alpha=0.55, zorder=3)
-    ax.axhline(np.log10(tf.eps), color="tab:red", ls=":", label="порог успеха ε")
+    for i, e_raw in enumerate(data["e_raw"], start=1):
+        x = i + rng.uniform(-0.14, 0.14, size=len(e_raw))
+        ax.scatter(x, e_raw, s=12, color="k", alpha=0.55, zorder=3)
+    ax.axhline(tf.eps, color="tab:red", ls=":", label="порог успеха ε")
     ax.set_xticks(range(1, len(data["labels"]) + 1), data["labels"], fontsize=8)
-    ax.set_ylabel("lg нормированной ошибки")
+    ax.set_ylabel("нормированная ошибка (лог. шкала)")
     ax.set_title(f"Ошибка за прогон: {runs} запусков, точки — отдельные запуски")
-    ax.legend(fontsize=8); ax.grid(alpha=0.3, axis="y")
+    ax.legend(fontsize=8); ax.grid(alpha=0.3, which="both")
     bars = ax2.bar(range(1, len(data["labels"]) + 1),
                    [s.mean() for s in data["succ"]], color="#7fb3ff", edgecolor="k")
     for b, s in zip(bars, data["succ"]):
@@ -194,6 +203,15 @@ if __name__ == "__main__":
         ("только SA (30 цепей)", {"sa_only": True}),
     ]
     data = collect_variants(tf, a.runs, a.nfe, variants)
+    print()
+    print("Полная таблица сравнения:")
+    print("| Метод | Лучшее f | Медиана f | Худшее f | Доля успехов | Среднее время, с | Среднее NFE |")
+    print("|---|---|---|---|---|---|---|")
+    for i, label in enumerate(data["labels"]):
+        f, s, t, n = data["f"][i], data["succ"][i], data["t"][i], data["nfe"][i]
+        print("| {} | {:.3g} | {:.3g} | {:.3g} | {:.2f} | {:.4f} | {:.0f} |".format(
+            label, f.min(), np.median(f), f.max(), s.mean(), t.mean(), n.mean()))
+    print()
     plot_box(tf, data, a.runs)
     plot_convergence_compare(tf, data, a.nfe)
     plot_sensitivity(tf, a.runs, a.nfe, [0.0, 0.1, 0.3, 0.5, 1.0, 1.7, 3.0])
