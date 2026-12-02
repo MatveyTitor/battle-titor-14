@@ -1,10 +1,3 @@
-"""
-Запуск метода на тестовой функции с выводом аргументов, значения функции,
-числа вычислений и затраченного времени.
-
-    python run.py --func rastrigin --seed 1
-    python run.py --func rastrigin --runs 30          # серия запусков со статистикой
-"""
 import argparse
 import json
 import time
@@ -26,6 +19,8 @@ class CountedF:
         self.tf, self.max_nfe, self.nfe = tf, max_nfe, 0
 
     def __call__(self, x):
+        """Каждый вызов f через обёртку увеличивает внешний счётчик;
+        при превышении бюджета бросает BudgetExceeded (запуск провален)."""
         self.nfe += 1
         if self.nfe > self.max_nfe:
             raise BudgetExceeded("Превышен бюджет вычислений")
@@ -33,6 +28,9 @@ class CountedF:
 
 
 def run_once(tf, seed, nfe):
+    """Один запуск метода: оборачивает f во внешний счётчик, замеряет время,
+    независимо пересчитывает f в найденной точке (результат нельзя «подправить»
+    изнутри метода) и возвращает строку результата + сырой ответ optimize."""
     cf = CountedF(tf, nfe)
     kw = {"constraints": list(tf.constraints)} if tf.constraints else {}
     t0 = time.perf_counter()

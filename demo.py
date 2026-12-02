@@ -14,6 +14,8 @@ os.makedirs("img", exist_ok=True)
 
 
 def grid(tf, n=300):
+    """Сетка n×n по области функции: возвращает X1, X2 и значения Z = f(x1, x2)
+    для contour- и surface-графиков."""
     x1 = np.linspace(*tf.bounds[0], n)
     x2 = np.linspace(*tf.bounds[1], n)
     X1, X2 = np.meshgrid(x1, x2)
@@ -53,6 +55,8 @@ def plot_contour(tf, res, X1, X2, Z):
 
 
 def plot_convergence(tf, res):
+    """График сходимости: нормированная ошибка (лог. шкала) от числа вычислений,
+    вертикальные линии — переключения этапов, пунктир — порог успеха."""
     h = np.array(res["history"], dtype=float)
     e = np.maximum((h - tf.f_star) / max(1, abs(tf.f_star)), 1e-12)
     fig, ax = plt.subplots(figsize=(7, 4))
@@ -69,6 +73,11 @@ def plot_convergence(tf, res):
 
 
 def plot_box(tf, runs, nfe, variants):
+    """Ящиковая диаграмма lg(ошибки): гибрид против компонентов.
+
+    Каждый вариант задан парой (подпись, params); параметры подмешиваются
+    в DEFAULTS, варианты отличаются только флагами отключения, бюджет
+    у всех одинаковый."""
     data, labels = [], []
     for label, params in variants:
         errs = []
@@ -120,6 +129,7 @@ def plot_sensitivity(tf, runs, nfe, values, param="c2"):
 
 
 def plot_surface(X1, X2, Z, tf):
+    """3D-поверхность тестовой функции (обязательный рисунок отчёта)."""
     fig = plt.figure(figsize=(6.5, 5))
     ax = fig.add_subplot(projection="3d")
     s = slice(None, None, 3)
