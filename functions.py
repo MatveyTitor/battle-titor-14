@@ -1,3 +1,13 @@
+"""
+Эталонный набор тестовых функций для практической работы
+«Битва методов оптимизации: имитация явлений природы».
+
+Один и тот же файл лежит у студентов (student_template/functions.py)
+и у преподавателя (judge/functions.py). На битве используется только
+версия преподавателя.
+
+Все функции минимизируются. Значения f* и x* проверены численно.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
@@ -48,8 +58,7 @@ class TestFunction:
         return float(min(np.linalg.norm(x - np.asarray(p)) for p in self.x_star))
 
 
-# формулы
-
+# ---------------------------------------------------------------- формулы
 def rastrigin(x):
     return 20 + np.sum(x**2 - 10 * cos(2 * pi * x))
 
