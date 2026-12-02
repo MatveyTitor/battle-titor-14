@@ -54,49 +54,85 @@ def plot_contour(tf, res, X1, X2, Z):
     fig.tight_layout(); fig.savefig("img/contour.png", dpi=140); plt.close(fig)
 
 
-def plot_convergence(tf, res):
-    """График сходимости: нормированная ошибка (лог. шкала) от числа вычислений,
-    вертикальные линии — переключения этапов, пунктир — порог успеха."""
-    h = np.array(res["history"], dtype=float)
-    e = np.maximum((h - tf.f_star) / max(1, abs(tf.f_star)), 1e-12)
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.semilogy(np.arange(1, len(e) + 1), e, lw=1.6)
-    for nfe, name in res.get("switches", []):
-        ax.axvline(nfe, color="gray", ls="--", lw=1)
-        ax.text(nfe, 0.96, f"{name} ", rotation=90, va="top", ha="right", fontsize=8,
-                transform=ax.get_xaxis_transform(),
-                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=0.8))
-    ax.axhline(tf.eps, color="tab:red", ls=":", label="порог успеха ε")
-    ax.set_xlabel("число вычислений f"); ax.set_ylabel("нормированная ошибка лучшего решения")
-    ax.set_title("Сходимость"); ax.legend(); ax.grid(alpha=0.3, which="both")
-    fig.tight_layout(); fig.savefig("img/convergence.png", dpi=140); plt.close(fig)
-
-
-def plot_box(tf, runs, nfe, variants):
-    """Ящиковая диаграмма lg(ошибки): гибрид против компонентов.
-
-    Каждый вариант задан парой (подпись, params); параметры подмешиваются
-    в DEFAULTS, варианты отличаются только флагами отключения, бюджет
-    у всех одинаковый."""
-    data, labels = [], []
+def collect_variants(tf, runs, nfe, variants):
+    """Прогоняет гибрид и компоненты на одинаковых зёрнах и собирает:
+    lg ошибки каждого запуска, успехи, истории сходимости (нормированная
+    ошибка e по NFE, положительная — рисуется на лог-оси) и переключения
+    этапов первого запуска."""
+    labels, errs, succs, hists, sw_first = [], [], [], [], []
     for label, params in variants:
-        errs = []
-        for s in range(1, runs + 1):
-            old = dict(OPT.DEFAULTS); OPT.DEFAULTS.update(params)
-            try:
-                out, _ = run_once(tf, s, nfe)
-            finally:
-                OPT.DEFAULTS.clear(); OPT.DEFAULTS.update(old)
-            errs.append(np.log10(max(out["e"], 1e-12)))
-        data.append(errs); labels.append(label)
-        print(f"{label:<28} доля успехов = {np.mean(np.array(errs) <= np.log10(tf.eps)):.2f}")
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.boxplot(data)
-    ax.set_xticks(range(1, len(labels) + 1), labels)
+        e_lg, succ, hs = [], [], []
+        old = dict(OPT.DEFAULTS); OPT.DEFAULTS.update(params)
+        try:
+            for s in range(1, runs + 1):
+                out, res = run_once(tf, s, nfe)
+                e_lg.append(np.log10(max(out["e"], 1e-12)))
+                succ.append(bool(out["success"]))
+                h = np.array(res["history"], dtype=float)
+                hs.append(np.maximum((h - tf.f_star) / max(1, abs(tf.f_star)), 1e-12))
+                if s == 1:
+                    sw_first.append(list(res.get("switches", [])))
+        finally:
+            OPT.DEFAULTS.clear(); OPT.DEFAULTS.update(old)
+        labels.append(label); errs.append(np.array(e_lg))
+        succs.append(np.array(succ)); hists.append(np.array(hs))
+        print(f"{label:<28} доля успехов = {np.mean(succs[-1]):.2f}")
+    return {"labels": labels, "errs": errs, "succ": succs,
+            "hists": hists, "sw": sw_first}
+
+
+def plot_box(tf, data, runs):
+    """Ящиковая диаграмма lg(ошибки) с точками отдельных запусков + столбцы
+    доли успехов. Компоненты отличаются только флагами, бюджет одинаковый."""
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.6),
+                                  gridspec_kw={"width_ratios": [1.4, 1]})
+    ax.boxplot(data["errs"])
+    rng = np.random.default_rng(0)
+    for i, errs in enumerate(data["errs"], start=1):
+        x = i + rng.uniform(-0.14, 0.14, size=len(errs))
+        ax.scatter(x, errs, s=12, color="k", alpha=0.55, zorder=3)
     ax.axhline(np.log10(tf.eps), color="tab:red", ls=":", label="порог успеха ε")
-    ax.set_ylabel("lg нормированной ошибки"); ax.set_title(f"Гибрид и компоненты, {runs} запусков")
-    ax.legend(); fig.tight_layout(); fig.savefig("img/boxplot.png", dpi=140); plt.close(fig)
-    return labels, data
+    ax.set_xticks(range(1, len(data["labels"]) + 1), data["labels"], fontsize=8)
+    ax.set_ylabel("lg нормированной ошибки")
+    ax.set_title(f"Ошибка за прогон: {runs} запусков, точки — отдельные запуски")
+    ax.legend(fontsize=8); ax.grid(alpha=0.3, axis="y")
+    bars = ax2.bar(range(1, len(data["labels"]) + 1),
+                   [s.mean() for s in data["succ"]], color="#7fb3ff", edgecolor="k")
+    for b, s in zip(bars, data["succ"]):
+        ax2.text(b.get_x() + b.get_width() / 2, b.get_height() + 0.02,
+                 f"{s.mean():.2f}", ha="center", fontsize=9)
+    ax2.set_xticks(range(1, len(data["labels"]) + 1), data["labels"], fontsize=8)
+    ax2.set_ylim(0, 1.1); ax2.set_ylabel("доля успехов")
+    ax2.set_title(f"Доля успешных запусков ({runs})")
+    ax2.grid(alpha=0.3, axis="y")
+    fig.tight_layout(); fig.savefig("img/boxplot.png", dpi=140); plt.close(fig)
+
+
+def plot_convergence_compare(tf, data, nfe):
+    """Сходимость всех алгоритмов при одном бюджете.
+    Слева — один запуск (seed = 1, серые линии: переключения гибрида),
+    справа — медианная кривая по всем запускам каждого алгоритма."""
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.6))
+    x = np.arange(1, nfe + 1)
+    for i, label in enumerate(data["labels"]):
+        c = f"C{i}"
+        ax.semilogy(x, data["hists"][i][0], lw=1.2, color=c, label=label)
+        med = np.median(data["hists"][i], axis=0)
+        ax2.semilogy(x, med, lw=1.3, color=c, label=label)
+        cross = int(np.argmax(med <= tf.eps)) + 1 \
+            if (med <= tf.eps).any() else None
+        print(f"медиана [{label}]: порог ε на NFE = {cross}, финальная медиана e = {med[-1]:.1e}")
+    for nfe_sw, name in data["sw"][0]:
+        ax.axvline(nfe_sw, color="gray", ls="--", lw=0.9, alpha=0.8)
+    for a in (ax, ax2):
+        a.axhline(tf.eps, color="tab:red", ls=":", lw=1)
+        a.set_xlabel("число вычислений f")
+        a.set_ylabel("нормированная ошибка лучшего решения")
+        a.grid(alpha=0.3, which="both")
+    ax.set_title("Один запуск (seed = 1); серые линии: переключения гибрида")
+    ax2.set_title(f"Медиана по {len(data['hists'][0])} запускам")
+    ax.legend(fontsize=8); ax2.legend(fontsize=8)
+    fig.tight_layout(); fig.savefig("img/convergence.png", dpi=140); plt.close(fig)
 
 
 def plot_sensitivity(tf, runs, nfe, values, param="c2"):
@@ -149,14 +185,16 @@ if __name__ == "__main__":
     print(f"x* = ({out['x1']:.6f}, {out['x2']:.6f})  f = {out['f']:.10g}  время = {out['time_s']:.4f} с")
     X1, X2, Z = grid(tf)
     plot_contour(tf, res, X1, X2, Z)
-    plot_convergence(tf, res)
     plot_surface(X1, X2, Z, tf)
     # сравнение компонентов: каждый вариант при одном бюджете, компоненты
-    # отключаются по-настоящему (флаги), а не перераспределением бюджета
-    plot_box(tf, a.runs, a.nfe, [
+    # отличаются только флагами отключения, а не перераспределением бюджета
+    variants = [
         ("гибрид (PSO+Метрополис)", {}),
         ("чистый PSO", {"metropolis": False}),
         ("только SA (30 цепей)", {"sa_only": True}),
-    ])
+    ]
+    data = collect_variants(tf, a.runs, a.nfe, variants)
+    plot_box(tf, data, a.runs)
+    plot_convergence_compare(tf, data, a.nfe)
     plot_sensitivity(tf, a.runs, a.nfe, [0.0, 0.1, 0.3, 0.5, 1.0, 1.7, 3.0])
     print("Рисунки сохранены в img/")
