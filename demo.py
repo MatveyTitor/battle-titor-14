@@ -144,35 +144,6 @@ def plot_convergence_compare(tf, data, nfe):
     fig.tight_layout(); fig.savefig("img/convergence.png", dpi=140); plt.close(fig)
 
 
-def plot_sensitivity(tf, runs, nfe, values, param="c2"):
-    """Доля успехов от самого чувствительного параметра (указания, самостоятельная работа).
-
-    Параметр найден свипом: c2 (социальная тяга к лидеру) — единственный,
-    по которому доля успехов меняется (c2=0 обваливает SR до 0).
-    """
-    rates = []
-    for v in values:
-        succ = []
-        for s in range(1, runs + 1):
-            old = dict(OPT.DEFAULTS); OPT.DEFAULTS.update({param: v})
-            try:
-                out, _ = run_once(tf, s, nfe)
-            finally:
-                OPT.DEFAULTS.clear(); OPT.DEFAULTS.update(old)
-            succ.append(out["success"])
-        rates.append(np.mean(succ))
-        print(f"{param}={v:<6} доля успехов = {rates[-1]:.2f}")
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.plot(values, rates, "o-", lw=1.8)
-    ax.set_xlabel(f"параметр {param}")
-    ax.set_ylabel("доля успехов")
-    ax.set_ylim(-0.05, 1.05)
-    ax.set_title(f"Чувствительность к {param} ({runs} запусков на точку)")
-    ax.grid(alpha=0.3)
-    fig.tight_layout(); fig.savefig("img/sensitivity.png", dpi=140); plt.close(fig)
-    return rates
-
-
 def plot_surface(X1, X2, Z, tf):
     """3D-поверхность тестовой функции (обязательный рисунок отчёта)."""
     fig = plt.figure(figsize=(6.5, 5))
@@ -214,5 +185,4 @@ if __name__ == "__main__":
     print()
     plot_box(tf, data, a.runs)
     plot_convergence_compare(tf, data, a.nfe)
-    plot_sensitivity(tf, a.runs, a.nfe, [0.0, 0.1, 0.3, 0.5, 1.0, 1.7, 3.0])
     print("Рисунки сохранены в img/")
