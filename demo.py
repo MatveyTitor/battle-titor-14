@@ -144,6 +144,38 @@ def plot_convergence_compare(tf, data, nfe):
     fig.tight_layout(); fig.savefig("img/convergence.png", dpi=140); plt.close(fig)
 
 
+def fmt_cell(x):
+    return f"{x:.3g}" if isinstance(x, float) else str(x)
+
+
+def print_iter_tables(tf, nfe, seed=1, head=8):
+    """Пошаговые таблицы итераций для отчёта: гибрид и «только SA»."""
+    for label, params in (("Гибрид (PSO + Метрополис)", {}),
+                          ("Только SA (30 цепей)", {"sa_only": True})):
+        old = dict(OPT.DEFAULTS); OPT.DEFAULTS.update(params)
+        try:
+            out, res = run_once(tf, seed, nfe)
+        finally:
+            OPT.DEFAULTS.clear(); OPT.DEFAULTS.update(old)
+        it = res["iters"]
+        sa = bool(params.get("sa_only"))
+        print()
+        print(f"### {label} (seed = {seed}): {len(it)} итераций, финальный капитал/функция: "
+              f"f = {out['f']:.6g}; первые {head} итераций и последняя:")
+        if sa:
+            print("| Итерация | NFE после | T | лучший f роя |")
+            print("|---|---|---|---|")
+        else:
+            print("| Итерация | NFE после | w | T | f лидера | лучший f роя | решение по лидеру |")
+            print("|---|---|---|---|---|---|---|")
+        ncols = 4 if sa else 7
+        for r in it[:head]:
+            print("| " + " | ".join(fmt_cell(x) for x in r) + " |")
+        if len(it) > head:
+            print("|" + " … |" * ncols + f" (пропущено {len(it) - head - 1} итераций)")
+            print("| " + " | ".join(fmt_cell(x) for x in it[-1]) + " |")
+
+
 def plot_surface(X1, X2, Z, tf):
     """3D-поверхность тестовой функции (обязательный рисунок отчёта)."""
     fig = plt.figure(figsize=(6.5, 5))
@@ -185,4 +217,5 @@ if __name__ == "__main__":
     print()
     plot_box(tf, data, a.runs)
     plot_convergence_compare(tf, data, a.nfe)
+    print_iter_tables(tf, a.nfe)
     print("Рисунки сохранены в img/")

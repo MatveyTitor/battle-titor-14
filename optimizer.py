@@ -32,6 +32,7 @@ class Budget:
         self.nfe = 0
         self.best_x, self.best_f = None, np.inf
         self.history, self.switches, self.snapshots = [], [], []
+        self.iterlog = []                     # журнал по итерациям (для таблиц отчёта)
 
     @property
     def left(self) -> int:
@@ -85,11 +86,12 @@ class Budget:
 
     def result(self):
         """Итоговый словарь ответа optimize: лучшая допустимая точка и её f,
-        nfe, история, переключения и снимки роя. Если допустимых точек
-        не нашлось вовсе, возвращается центр области."""
+        nfe, история, переключения, снимки роя и журнал итераций. Если
+        допустимых точек не нашлось вовсе, возвращается центр области."""
         x = self.best_x if self.best_x is not None else (self.lo + self.hi) / 2
         return {"x": x, "f": self.best_f, "nfe": self.nfe, "history": self.history,
-                "switches": self.switches, "snapshots": self.snapshots}
+                "switches": self.switches, "snapshots": self.snapshots,
+                "iters": self.iterlog}
 
 
 # ------------------------------------------------------------- компоненты гибрида
@@ -124,78 +126,83 @@ def pso_sa_stage(B: Budget, rng, n, p):
     Все вычисления f — только через B.eval; Метрополис работает с уже
     вычисленными значениями и не тратит бюджет.
     """
-    lo, hi = B.lo, B.hi
-    vmax = p["vmax_frac"] * (hi - lo)
+    lo, hi = B.lo, B.hi                                   # границы области поиска
+    vmax = p["vmax_frac"] * (hi - lo)                     # предел скорости: 15% ширины области на каждую координату
 
     # --- инициализация роя ---
-    B.stage("инициализация роя")
-    X = rng.uniform(lo, hi, size=(n, 2))
-    V = np.zeros((n, 2))
-    Fx = np.empty(n)                      # значения f текущих позиций роя
-    for i in range(n):
-        if B.left <= 0:
-            Fx[i] = np.inf
-            continue
-        Fx[i] = B.eval(X[i])
-    P, Fp = X.copy(), Fx.copy()           # личные лучшие (только улучшаются)
+    B.stage("инициализация роя")                          # отметка этапа в switches (вертикальная линия на графике сходимости)
+    X = rng.uniform(lo, hi, size=(n, 2))                  # позиции роя: n случайных точек внутри области
+    V = np.zeros((n, 2))                                  # скорости частиц стартуют с нуля
+    Fx = np.empty(n)                                      # значения f в ТЕКУЩИХ позициях роя
+    for i in range(n):                                    # посчитать f для каждой стартовой частицы
+        if B.left <= 0:                                   # бюджет кончился уже на старте (страховка)
+            Fx[i] = np.inf                                # несуществующее значение
+            continue                                      # к следующей частице
+        Fx[i] = B.eval(X[i])                              # одно вычисление f через счётчик бюджета
+    P, Fp = X.copy(), Fx.copy()                           # личные рекорды: стартовая позиция и её значение
 
     # лидер — лучшая частица стартового роя; может ухудшаться дальше
-    gi = int(np.argmin(Fx))
-    g, fg = X[gi].copy(), float(Fx[gi])
+    gi = int(np.argmin(Fx))                               # номер лучшей стартовой частицы
+    g, fg = X[gi].copy(), float(Fx[gi])                   # текущий лидер (g) и его значение (fg)
 
-    T0 = _init_temperature(B, Fp[np.isfinite(Fp)], p)
-    K = max((max_nfe_est := B.max_nfe - B.nfe) // max(n, 1), 1)
-    q = _cooling_factor(K, p)
+    T0 = _init_temperature(B, Fp[np.isfinite(Fp)], p)     # начальная температура = разброс стартовых значений f
+    K = max((max_nfe_est := B.max_nfe - B.nfe) // max(n, 1), 1)  # расчётное число итераций: остаток бюджета на размер роя
+    q = _cooling_factor(K, p)                             # коэффициент охлаждения: за K итераций T упадёт в 1000 раз
 
-    B.stage("PSO + Метрополис-лидер (T = T0)")
-    B.snap("старт", X)
+    B.stage("PSO + Метрополис-лидер (T = T0)")            # отметка начала основного цикла
+    B.snap("старт", X)                                    # первый снимок роя для contour-графика
 
-    T = T0
-    k = 0
-    half_mark = B.nfe + max((B.max_nfe - B.nfe) // 2, 1)
-    snapped_mid = False
+    T = T0                                                # текущая температура
+    k = 0                                                 # счётчик итераций (управляет w и T)
+    half_mark = B.nfe + max((B.max_nfe - B.nfe) // 2, 1)  # NFE середины оставшегося бюджета (для второго снимка)
+    snapped_mid = False                                   # средний снимок ещё не сделан
 
-    while B.left > 0:
-        w = p["w_start"] + (p["w_end"] - p["w_start"]) * (k / K if k < K else 1.0)
-        for i in range(n):
-            if B.left <= 0:
-                break
-            r1 = rng.uniform(0, 1, size=2)
-            r2 = rng.uniform(0, 1, size=2)
-            v = (w * V[i]
-                 + p["c1"] * r1 * (P[i] - X[i])
-                 + p["c2"] * r2 * (g - X[i]))
-            v = np.clip(v, -vmax, vmax)
-            x = B.clip(X[i] + v)
-            fx = B.eval(x)
-            V[i], X[i], Fx[i] = v, x, fx
-            if fx < Fp[i]:                    # личное лучшее — только улучшение
+    while B.left > 0:                                     # основная итерация: пока в бюджете есть остаток
+        w = p["w_start"] + (p["w_end"] - p["w_start"]) * (k / K if k < K else 1.0)  # инерция: линейно 0.9 -> 0.4
+        for i in range(n):                                # шаг каждой частицы роя
+            if B.left <= 0:                               # бюджет кончился посреди итерации
+                break                                     # выйти из перебора частиц
+            r1 = rng.uniform(0, 1, size=2)                # случайный вектор когнитивной части
+            r2 = rng.uniform(0, 1, size=2)                # случайный вектор социальной части
+            v = (w * V[i]                                 # новая скорость: инерция (прошлая скорость)
+                 + p["c1"] * r1 * (P[i] - X[i])           # + тяга к личному рекорду
+                 + p["c2"] * r2 * (g - X[i]))             # + тяга к лидеру роя
+            v = np.clip(v, -vmax, vmax)                   # скорость ограничена vmax с обеих сторон
+            x = B.clip(X[i] + v)                          # новая позиция: старая + скорость, проекция на границы
+            fx = B.eval(x)                                # ЕДИНСТВЕННОЕ вычисление f на шаге частицы
+            V[i], X[i], Fx[i] = v, x, fx                  # запомнить новую скорость, позицию и значение
+            if fx < Fp[i]:                                # личный рекорд обновляется только улучшением
                 Fp[i], P[i] = fx, x.copy()
 
-        # --- оператор SA: кандидат в лидеры из ТЕКУЩИХ позиций роя ---
+        # кандидат в лидеры из ТЕКУЩИХ позиций роя ---
         # (текущие позиции могут быть хуже исторического лидера, поэтому
         #  d > 0 возможно и Метрополис реально срабатывает; значения уже
         #  вычислены — оператор не тратит бюджет)
-        ci = int(np.argmin(Fx))
-        cand_f = float(Fx[ci])
-        d = cand_f - fg
-        if d <= 0:
-            g, fg = X[ci].copy(), cand_f      # улучшение — принять всегда
-        elif p["metropolis"] and rng.uniform() < np.exp(-d / T):
-            g, fg = X[ci].copy(), cand_f      # ухудшение — по Метрополису
+        ci = int(np.argmin(Fx))                           # лучшая частица этой итерации: кандидат в лидеры
+        cand_f = float(Fx[ci])                            # её значение
+        d = cand_f - fg                                   # на сколько кандидат хуже (+) или лучше (-) лидера
+        acc = "нет"
+        if d <= 0:                                        # кандидат лучше лидера
+            g, fg = X[ci].copy(), cand_f                  # принять всегда
+            acc = "улучшение"
+        elif p["metropolis"] and rng.uniform() < np.exp(-d / T):  # кандидат хуже: принять с вероятностью exp(-d/T)
+            g, fg = X[ci].copy(), cand_f                  # Метрополис принял ухудшение: лидер стал хуже
+            acc = "ухудшение"
 
-        if not snapped_mid and B.nfe >= half_mark:
-            B.snap("середина, T = %g" % T, X)
-            snapped_mid = True
-        T *= q
-        k += 1
+        if not snapped_mid and B.nfe >= half_mark:        # дошли до середины бюджета
+            B.snap("середина, T = %g" % T, X)             # второй снимок роя
+            snapped_mid = True                            # чтобы не повторить
+        B.iterlog.append((k + 1, B.nfe, round(w, 3), float(T),
+                          float(fg), float(Fx.min()), acc))   # запись хода итерации в журнал
+        T *= q                                            # остывание: T умножается на q каждую итерацию
+        k += 1                                            # следующая итерация
 
-    B.snap("конец", X)
-    B.stage("финиш: лидер (%.6g, %.6g), лучшее в Budget" % (g[0], g[1]))
+    B.snap("конец", X)                                    # финальный снимок роя
+    B.stage("финиш: лидер (%.6g, %.6g), лучшее в Budget" % (g[0], g[1]))  # отметка финиша (best_global знает Budget)
 
 
 def sa_chains_stage(B: Budget, rng, n, p):
-    """Режим «только SA» для сравнения: n независимых цепей отжига.
+    """Чистый SA
 
     Базовый алгоритм без механики PSO: у цепи нет скорости, памяти о
     личном лучшем и притяжения к лидеру. Шаг гауссов, его радиус сжимается
@@ -240,6 +247,7 @@ def sa_chains_stage(B: Budget, rng, n, p):
         if not snapped_mid and B.nfe >= half_mark:
             B.snap("середина, T = %g" % T, X)
             snapped_mid = True
+        B.iterlog.append((k + 1, B.nfe, float(T), float(Fx.min())))  # запись хода итерации
         T *= q
         k += 1
 
